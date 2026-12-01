@@ -2,9 +2,9 @@
 // (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
 // moves between four screens: title, play, paused and game over.
 //
-// ?seed=N fixes the spawn pattern. ?shot=cover|play|wave|end (with &seed=N) stages that scene
+// ?seed=N fixes the falling pattern. ?shot=cover|play|wave|end (with &seed=N) stages that scene
 // instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
+import { BEST_KEY, FIREFLY, LIVES, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld, EVENT_HIT, EVENT_OVER, EVENT_WAVE } from './world.js';
 import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
@@ -44,7 +44,7 @@ function runShot(name) {
   const scene = stageShot(name, world);
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, scene.best, scene.bestWave);
+    renderer.draw(world.state, scene.screen, scene.best);
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -53,10 +53,9 @@ function runShot(name) {
 }
 
 function runGame() {
-  const input = createInput(canvas);
+  const input = createInput(canvas, (x, y) => renderer.toField(x, y));
   let screen = SCREEN_TITLE;
   let best = readBest();
-  let bestWave = 1;
   let accumulator = 0;
   let last = performance.now();
 
@@ -69,7 +68,7 @@ function runGame() {
     world.reset();
     accumulator = 0;
     screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives. Wave 1.`);
+    announce(`Playing. ${LIVES} lives.`);
   }
 
   function endGame() {
@@ -78,8 +77,7 @@ function runGame() {
       best = world.state.score;
       saveBest(best);
     }
-    if (world.state.wave > bestWave) bestWave = world.state.wave;
-    announce(`Game over. Final score ${world.state.score}. Best wave ${bestWave}.`);
+    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
   }
 
   function handleActions() {
@@ -94,15 +92,34 @@ function runGame() {
     }
   }
 
+  /** The steering vector this frame: keys first, else ease toward the pointer. */
+  function steer() {
+    const keys = input.keys();
+    if (keys.x !== 0 || keys.y !== 0) {
+      const len = Math.sqrt(keys.x * keys.x + keys.y * keys.y);
+      return { x: keys.x / len, y: keys.y / len };
+    }
+    if (!input.pointer.active) return { x: 0, y: 0 };
+    const fly = world.state.firefly;
+    const dx = input.pointer.x - fly.x;
+    const dy = input.pointer.y - fly.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist < 8) return { x: 0, y: 0 };
+    return { x: dx / dist, y: dy / dist };
+  }
+
   function step() {
     if (screen === SCREEN_TITLE) {
       world.step(STEP, { x: 0, y: 0 }, true);
       return;
     }
-    const events = world.step(STEP, input.direction(world.state.player), false);
+    const events = world.step(STEP, steer(), false);
     if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_WAVE) announce(`Wave ${world.state.wave}.`);
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
+    else if (events & EVENT_HIT) {
+      announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
+    } else if (events & EVENT_WAVE) {
+      announce(`Wave ${world.state.wave}. Score ${world.state.score}.`);
+    }
   }
 
   function frame(now) {
@@ -118,7 +135,7 @@ function runGame() {
     } else {
       accumulator = 0;
     }
-    renderer.draw(world.state, screen, best, bestWave);
+    renderer.draw(world.state, screen, best);
   }
 
   // Leaving the tab pauses a running game rather than letting wisps drift unseen.
